@@ -224,8 +224,16 @@ def fetch_intraday(ticker,date_str):
         pass
     bars = _fetch_yfinance_minute(base_ticker, date_str)
     if bars:
-        _append_to_history(base_ticker, date_str, bars)
-        _cache[k] = bars
+        # 2026-11-30：盤中瀏覽當天會拿到半天 bar；以前照樣寫進 history，之後補 K 線見
+        # 「日期已在檔」就不再更新 → 11/18 永久只剩 09:30~10:52。未收盤（16:05 ET 前）
+        # 只顯示、不寫檔也不快取，收盤後由 _refresh_recent_candles 補完整一天。
+        try:
+            settled = _et_now() >= dt.datetime.strptime(date_str, "%Y-%m-%d").replace(hour=16, minute=5)
+        except Exception:
+            settled = False
+        if settled:
+            _append_to_history(base_ticker, date_str, bars)
+            _cache[k] = bars
         return bars
     # Cache the miss so we don't retry yfinance for this date
     _negative_cache.add(date_str)
@@ -336,9 +344,11 @@ def _file_unlock(path, fd):
         pass
 
 
-def _append_to_history(ticker, date_str, bars):
+def _append_to_history(ticker, date_str, bars, replace=False):
     """Append new bars to history_minute.xlsx. Creates file if missing.
-    Skips if date_str already exists in file (avoid duplicates)."""
+    Skips if date_str already exists in file (avoid duplicates),
+    unless replace=True (then that day's old rows are dropped first — used to
+    repair a day that was saved incomplete)."""
     if not bars: return
     fd = _file_lock(HISTORY_FILE)
     if fd is None:
@@ -359,9 +369,15 @@ def _append_to_history(ticker, date_str, bars):
             if "Date" in old_df.columns:
                 old_df["Date"] = pd.to_datetime(old_df["Date"])
                 # Check if date_str already present
-                existing_dates = set(old_df["Date"].dt.strftime("%Y-%m-%d").unique())
-                if date_str in existing_dates:
-                    return  # already have it
+                day_s = old_df["Date"].dt.strftime("%Y-%m-%d")
+                if date_str in set(day_s.unique()):
+                    if not replace:
+                        return  # already have it
+                    old_n = int((day_s == date_str).sum())
+                    if len(new_rows) <= old_n:
+                        return  # fetched copy is no better than what we have
+                    old_df = old_df[day_s != date_str]
+                    print(f"[history] replacing {date_str}: {old_n} → {len(new_rows)} bars")
             combined = pd.concat([old_df, new_df], ignore_index=True)
             combined = combined.sort_values("Date").reset_index(drop=True)
         else:
@@ -2274,7 +2290,7 @@ function draw(){
       const adj=(y>H-M.b-2)?-yLabelBottomAdjust:0;
       ctx.fillStyle=T.txt;ctx.font=yAxisFont;
       // Export: left-align so numbers sit just inside the right margin without overlapping K lines
-      if(exportMode){ctx.textAlign="left";ctx.fillText(fmtY(p),W-M.r+2,y+4+adj);}
+      if(exportMode){ctx.textAlign="left";ctx.fillText(fmtY(p),W-M.r+4,y+4+adj);}
       else{ctx.textAlign="left";ctx.fillText(fmtY(p),W-M.r+6,y+4+adj);}
       }
     } else {
@@ -2283,7 +2299,7 @@ function draw(){
       // Skip the integer label nearest to prev close — we'll overwrite it with the prev-close label
       if(prevCloseSkipP!=null&&Math.abs(p-prevCloseSkipP)<ps*0.01)continue;
       const adj=(y>H-M.b-2)?-yLabelBottomAdjust:0;
-      ctx.fillStyle=T.txt;ctx.font=yAxisFont;ctx.textAlign="left";ctx.fillText(fmtY(p),exportMode?2:M.l+56,y+4+adj);}
+      ctx.fillStyle=T.txt;ctx.font=yAxisFont;ctx.textAlign="left";ctx.fillText(fmtY(p),exportMode?8:M.l+56,y+4+adj);}
       // Prev-close label: drawn as a yellow pill tag inside the chart area near
       // the left edge (yellow-on-white is unreadable, so use a filled background).
       // Only on the ISO week's first trading day, only on the left Y axis.
@@ -2298,7 +2314,7 @@ function draw(){
           const tagW=tw+padX*2;
           const tagH=parseInt(yAxisFont,10)+padY*2;
           // Position: just inside the left edge of the chart area
-          const tagX=0;
+          const tagX=6; // keep clear of the paper edge (2026-11-30 print crop fix)
           const tagY=yPc-tagH/2;
           // Yellow translucent background (lets K-lines/grid show through)
           ctx.fillStyle="rgba(245,215,110,0.7)";
@@ -3127,12 +3143,19 @@ async function exportPNG(){
   // paddings mirror each other accordingly.
   const EXPORT_W=1400;
   const EXPORT_DPR=3;
-  M.t=44; // top margin hosts the color legend (at y=M.t/2=22)
-  M.b=64;
+  // 2026-11-30 使用者：①列印時右方座標軸不見 → 原圖 1400×925（1.51:1）比 A4 橫向（1.414:1）寬，
+  // 印表「填滿」會左右各裁掉約 45px，而座標軸只在最外側 30px。改：座標軸邊距加寬、數字往內縮，
+  // 且整張圖補成 A4 比例（多出的高度加在下方），列印不再裁邊。
+  // ②一日多頁要上下疊接 → 第 2 頁起上方不留白（M.t=0，圖例本來就只畫第 1 頁），補高一律加在下方。
+  const AXIS_MARGIN=44;
+  const TOP_LEGEND=44; // top margin hosts the color legend (at y=M.t/2=22) — first page only
+  const MIN_BOTTOM=64;
+  M.t=TOP_LEGEND;
+  M.b=MIN_BOTTOM;
   if(isWeekFirst){
-    M.l=30; M.r=6;  // left Y axis hugs canvas left edge
+    M.l=AXIS_MARGIN; M.r=6;  // left Y axis
   } else {
-    M.l=6;  M.r=30; // right Y axis hugs canvas right edge
+    M.l=6;  M.r=AXIS_MARGIN; // right Y axis
   }
   const EDGE_PAD_LEFT =8;
   const EDGE_PAD_RIGHT=8;
@@ -3142,11 +3165,18 @@ async function exportPNG(){
   const REF_TOTAL_BARS=BPD+60;
   const refBw=innerW/REF_TOTAL_BARS;
   const innerH=PAGE_GRIDS*30*refBw;
-  const EXPORT_H=Math.round(innerH+M.t+M.b);
-  cv.width=EXPORT_W*EXPORT_DPR;cv.height=EXPORT_H*EXPORT_DPR;
-  cv.style.width=EXPORT_W+"px";cv.style.height=EXPORT_H+"px";
-  ctx.setTransform(EXPORT_DPR,0,0,EXPORT_DPR,0,0);
-  W=EXPORT_W;H=EXPORT_H;cW=W-M.l-M.r;cH=H-M.t-M.b;
+  const A4_H=Math.round(EXPORT_W/Math.SQRT2);
+  // Size the canvas for one page; topPad=0 for continuation pages of a multi-page day.
+  const setExportCanvas=(topPad)=>{
+    M.t=topPad;
+    M.b=Math.max(MIN_BOTTOM,A4_H-Math.round(innerH)-topPad);
+    const EXPORT_H=Math.round(innerH+M.t+M.b);
+    cv.width=EXPORT_W*EXPORT_DPR;cv.height=EXPORT_H*EXPORT_DPR;
+    cv.style.width=EXPORT_W+"px";cv.style.height=EXPORT_H+"px";
+    ctx.setTransform(EXPORT_DPR,0,0,EXPORT_DPR,0,0);
+    W=EXPORT_W;H=EXPORT_H;cW=W-M.l-M.r;cH=H-M.t-M.b;
+  };
+  setExportCanvas(TOP_LEGEND);
 
   exportMode=true;
   exportLightMode=true;
@@ -3174,12 +3204,70 @@ async function exportPNG(){
 
   resizeFreeze=true;
 
+  // 2026-11-30 使用者：列印仍不完整（看圖 App 預設直向＋填滿會裁掉左右）→ PNG 加 pHYs 實際尺寸
+  // （寬 ≈27.6cm，「實際大小」列印剛好一頁），另輸出一份 A4 橫向 PDF（每頁一張、等比縮放置中），列印 PDF 一定是整頁。
+  const pdfPages=[];
+  const b64ToBytes=b64=>{const s=atob(b64);const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u;};
+  const bytesToB64=u=>{let s="";for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s);};
+  const crcTable=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t;})();
+  const crc32=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=crcTable[(c^u[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+  const PX_PER_M=15200; // 4200px → 27.6cm wide, 2970px → 19.5cm tall (fits A4 landscape inside printer margins)
+  function addPHYs(pngB64){
+    const src=b64ToBytes(pngB64);
+    const chunk=new Uint8Array(21);const dv=new DataView(chunk.buffer);
+    dv.setUint32(0,9);chunk.set([0x70,0x48,0x59,0x73],4); // "pHYs"
+    dv.setUint32(8,PX_PER_M);dv.setUint32(12,PX_PER_M);chunk[16]=1;
+    dv.setUint32(17,crc32(chunk.subarray(4,17)));
+    const out=new Uint8Array(src.length+21);
+    out.set(src.subarray(0,33),0);out.set(chunk,33);out.set(src.subarray(33),54); // after signature+IHDR
+    return bytesToB64(out);
+  }
+  function buildPDF(pages){
+    // Minimal PDF: one A4-landscape page per image (JPEG, DCTDecode), fit with 14pt margin, centred.
+    const NL=String.fromCharCode(10);
+    const enc=new TextEncoder();const parts=[];let len=0;const offs=[];
+    const push=x=>{const u=typeof x==="string"?enc.encode(x):x;parts.push(u);len+=u.length;};
+    const PW=841.89,PH=595.28,MG=14;
+    const n=pages.length;
+    // objects: 1 catalog, 2 pages, then per page: page, content, image
+    const kids=[];for(let i=0;i<n;i++)kids.push(`${3+i*3} 0 R`);
+    push("%PDF-1.4"+NL);
+    const obj=(id,body)=>{offs[id]=len;push(`${id} 0 obj`+NL);push(body);push(NL+"endobj"+NL);};
+    obj(1,"<< /Type /Catalog /Pages 2 0 R >>");
+    obj(2,`<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${n} >>`);
+    pages.forEach((p,i)=>{
+      const pid=3+i*3,cid=pid+1,iid=pid+2;
+      const s=Math.min((PW-2*MG)/p.w,(PH-2*MG)/p.h);
+      const dw=p.w*s,dh=p.h*s,dx=(PW-dw)/2,dy=(PH-dh)/2;
+      obj(pid,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im${i} ${iid} 0 R >> >> /Contents ${cid} 0 R >>`);
+      const cs=`q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${dx.toFixed(2)} ${dy.toFixed(2)} cm /Im${i} Do Q`;
+      obj(cid,`<< /Length ${cs.length} >>`+NL+"stream"+NL+cs+NL+"endstream");
+      offs[iid]=len;
+      push(`${iid} 0 obj`+NL+`<< /Type /XObject /Subtype /Image /Width ${p.pw} /Height ${p.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>`+NL+"stream"+NL);
+      push(p.jpg);push(NL+"endstream"+NL+"endobj"+NL);
+    });
+    const total=3+n*3;const xref=len;
+    let x="xref"+NL+`0 ${total}`+NL+"0000000000 65535 f "+NL;
+    for(let id=1;id<total;id++)x+=String(offs[id]).padStart(10,"0")+" 00000 n "+NL;
+    push(x+"trailer"+NL+`<< /Size ${total} /Root 1 0 R >>`+NL+"startxref"+NL+xref+NL+"%%EOF"+NL);
+    return new Blob(parts,{type:"application/pdf"});
+  }
   async function capturePage(filename){
     draw();
     const dataURL=cv.toDataURL("image/png");
+    let href=dataURL;
+    try{href="data:image/png;base64,"+addPHYs(dataURL.split(",")[1]);}catch(e){console.warn("pHYs failed",e);}
     const a=document.createElement("a");
-    a.download=filename;a.href=dataURL;a.click();
+    a.download=filename;a.href=href;a.click();
+    try{pdfPages.push({w:W,h:H,pw:cv.width,ph:cv.height,jpg:b64ToBytes(cv.toDataURL("image/jpeg",0.95).split(",")[1])});}catch(e){console.warn("pdf page failed",e);}
     await new Promise(r=>setTimeout(r,250));
+  }
+  async function downloadPDF(){
+    if(!pdfPages.length)return;
+    const url=URL.createObjectURL(buildPDF(pdfPages));
+    const a=document.createElement("a");
+    a.download=`SPY_${date.replace(/-/g,"")}_review_列印.pdf`;a.href=url;a.click();
+    await new Promise(r=>setTimeout(r,500));URL.revokeObjectURL(url);
   }
 
   // Single-page case: dayRange fits in 9 grids
@@ -3229,6 +3317,7 @@ async function exportPNG(){
     }
     exportYOverride={pn:pn0,px:px0};
     await capturePage(`SPY_${date.replace(/-/g,"")}_review.png`);
+    await downloadPDF();
   } else {
     const topEdge=mx===Math.floor(mx)?mx+1:Math.ceil(mx);
     const bottomEdge=mn===Math.floor(mn)?mn-1:Math.floor(mn);
@@ -3271,8 +3360,10 @@ async function exportPNG(){
       const pageTop=pageTops[page];
       const pageBottom=pageTop-pageRange;
       exportYOverride={pn:pageBottom,px:pageTop};
+      setExportCanvas(page===0?TOP_LEGEND:0); // continuation pages: no top whitespace
       await capturePage(`SPY_${date.replace(/-/g,"")}_review_${page+1}of${numPages}.png`);
     }
+    await downloadPDF();
   }
 
   } finally {
@@ -3745,6 +3836,8 @@ REFRESH_LOOKBACK_DAYS = 7        # 往回掃幾個日曆日
 REFRESH_INTERVAL_SEC  = 3600     # 每小時檢查一次
 REFRESH_MAX_ATTEMPTS  = 3        # 同一天連續抓空幾次就放棄（假日不必每小時重試）
 _refresh_attempts = {}
+REPAIR_LOOKBACK_DAYS  = 30       # 殘缺日修補範圍（yfinance 1 分 K 上限）
+_repair_attempts = {}
 
 # 美股行事曆（us_market_calendar.py）。抽成獨立模組是為了能單獨驗證 ——
 # 已用 history_minute.xlsx 裡 339 個真實交易日反向檢驗過：休市判定 0 誤判。
@@ -3889,6 +3982,23 @@ def _refresh_recent_candles():
         except Exception as e:
             _refresh_attempts[ds] = _refresh_attempts.get(ds, 0) + 1
             _rlog(f"[refresh] {ds} 失敗：{type(e).__name__}: {e}")
+    # 2026-11-30：修補「存成半天」的交易日（盤中瀏覽寫進去的殘缺資料，例 11/18 只有 83 根）。
+    # yfinance 1 分 K 只回溯約 30 天，所以只看近 30 日；正常日 390 根、半日盤 210 根，
+    # 少於 380 根就重抓一次，抓到的比檔內多才覆蓋（半日盤抓回同樣 210 根 → 不動）。
+    try:
+        hist = _load_history_by_date()
+        for ds in _settled_sessions(lookback_days=REPAIR_LOOKBACK_DAYS):
+            have = len(hist.get(ds) or [])
+            if have == 0 or have >= 380 or _repair_attempts.get(ds, 0) >= REFRESH_MAX_ATTEMPTS:
+                continue
+            _repair_attempts[ds] = _repair_attempts.get(ds, 0) + 1
+            bars = _fetch_yfinance_minute(TICKER.split()[0], ds)
+            if bars and len(bars) > have:
+                _append_to_history(TICKER.split()[0], ds, bars, replace=True)
+                _cache.pop(f"{TICKER}|{ds}", None)
+                added.append(f"{ds}(補完整 {have}→{len(bars)}根)")
+    except Exception as e:
+        _rlog(f"[refresh] 殘缺日修補失敗：{type(e).__name__}: {e}")
     # 每輪都留下紀錄：安靜要能被證明是「正確的安靜」，不是「沒在跑」
     cur = candle_currency()
     _refresh_status.update({"checked_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
