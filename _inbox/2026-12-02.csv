@@ -1,0 +1,54 @@
+﻿Account Statement for 58715520SCHW (Individual) since 11/25/26 through 12/1/26
+
+Cash Balance
+DATE,TIME,TYPE,REF #,DESCRIPTION,Misc Fees,Commissions & Fees,AMOUNT,BALANCE
+11/25/26,14:00:00,BAL,,Cash balance at the start of business day 25.11 CST,,,,"2,241,009.86"
+11/25/26,23:17:59,TRD,="1008801373809",SOLD -100 SPY @700.4218,-1.44,,"70,042.18","2,311,050.60"
+11/25/26,23:23:41,TRD,="1008802024864",BOT +100 SPY @699.355,,,"-69,935.50","2,241,115.10"
+11/26/26,14:00:00,BAL,,Cash balance at the start of business day 26.11 CST,,,,"2,241,115.10"
+11/27/26,14:00:00,BAL,,Cash balance at the start of business day 27.11 CST,,,,"2,241,115.10"
+11/28/26,09:08:53,DOI,="137511631590",SCHWAB1 INT 10/29-11/26 18.41 US$,,,18.41,"2,241,133.51"
+11/28/26,14:00:00,BAL,,Cash balance at the start of business day 28.11 CST,,,,"2,241,133.51"
+11/29/26,14:00:00,BAL,,Cash balance at the start of business day 29.11 CST,,,,"2,241,133.51"
+11/30/26,14:00:00,BAL,,Cash balance at the start of business day 30.11 CST,,,,"2,241,133.51"
+12/1/26,14:00:00,BAL,,Cash balance at the start of business day 01.12 CST,,,,"2,383,993.58"
+12/2/26,01:29:35,TRD,="1008851726940",BOT +100 SPY @738.215,,,"-73,821.50","2,310,172.08"
+12/2/26,01:42:16,TRD,="1008852434153",SOLD -100 SPY @738.655,-1.52,,"73,865.50","2,384,036.06"
+,,,,TOTAL,($2.96),,$169.09,"$2,384,036.06"
+
+ 
+"Total Cash $2,384,036.06"
+
+
+Account Order History
+Notes,,Time Placed,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,PRICE,,TIF,Status
+,,12/2/26 01:42:16,STOCK,SELL,-100,TO CLOSE,SPY,,,ETF,~,MKT,DAY,FILLED
+,,12/2/26 01:29:34,STOCK,BUY,+100,TO OPEN,SPY,,,ETF,~,MKT,DAY,FILLED
+,,11/25/26 23:23:41,STOCK,BUY,+100,TO OPEN,SPY,,,ETF,~,MKT,DAY,FILLED
+,,11/25/26 23:17:59,STOCK,SELL,-100,TO CLOSE,SPY,,,ETF,~,MKT,DAY,FILLED
+
+Account Trade History
+,Exec Time,Spread,Side,Qty,Pos Effect,Symbol,Exp,Strike,Type,Price,Net Price,Order Type
+,12/2/26 01:42:16,STOCK,SELL,-100,TO CLOSE,SPY,,,ETF,738.655,738.655,MKT
+,12/2/26 01:29:35,STOCK,BUY,+100,TO OPEN,SPY,,,ETF,738.215,738.215,MKT
+,11/25/26 23:23:41,STOCK,BUY,+100,TO OPEN,SPY,,,ETF,699.355,699.355,MKT
+,11/25/26 23:17:59,STOCK,SELL,-100,TO CLOSE,SPY,,,ETF,700.4218,700.4218,MKT
+
+Equities
+Symbol,Description,Qty,Trade Price
+SPY,State Street SPDR S&P 500 ETF Trust,+1100,742.7123
+,OVERALL TOTALS,,
+
+Profits and Losses
+Symbol,Description,P/L Open,P/L %,P/L Day,P/L YTD,P/L Diff,Margin Req,Mark Value
+SPY,State Street SPDR S&P 500 ETF Trust,"($4,039.48)",-0.49%,"$6,776.00","$63,493.54","$24,618.00",$0.00,"$812,944.00"
+,OVERALL TOTALS,"($4,039.48)",-0.49%,"$6,776.00","$63,493.54","$24,618.00",$0.00,"$812,944.00"
+
+Account Summary
+Net Liquidating Value,"$3,196,980.06"
+Stock Buying Power,"$2,384,036.06"
+Option Buying Power,"$2,384,036.06"
+Intraday Buying Power,N/A
+Equity Commissions & Fees YTD,$45.23
+Futures Commissions & Fees YTD,$0.00
+Total Commissions & Fees YTD,$45.23
