@@ -6,7 +6,7 @@ description: 美股交易日的台灣早上 06:00 TOS 採集；有新成交才�
 # 每日 TOS 採集 routine（Boss PC，權威版）
 
 > 本檔是自足的 —— 執行時**不需要**再去讀別的規則檔。
-> 最後更新：2026-10-28（已寫入日不再擋 gate＋「502」正名 SHUYE07＋步驟 0.5 開工前同步）。
+> 最後更新：2026-12-01（兩帳戶匯出：新增步驟 5.6，58715520＋51489806 每天都匯）。
 >
 > ⚠️ **規則只能有一份。** 2026-08-11 查出的事故：這個排程原本內嵌 2026-07-17 的
 > OCR-only 流程，同時 `C:\TradeReview_Boss\CLAUDE.md` 另有一份較新的規則，兩者
@@ -357,6 +357,57 @@ if (Test-Path $f) { (Get-Item $f).Length } else { "MISSING" }
 
 ---
 
+## 【步驟 5.6】兩個帳戶都匯出（2026-12-01 新增）
+
+> 同一持有人有兩個帳戶，兩個都會交易；TOS 的 Account Statement 只匯出**畫面上目前選的帳戶**。
+> 2026-11-28 那輪匯的是 51489806、12/1 那輪是 58715520 → US 11/30 51489806 的當沖 500 股（+167.02）整筆漏抓、誤報「無新成交」。
+
+| 帳戶 | 規模 | 檔名 |
+|---|---|---|
+| **58715520SCHW** | 現金約 238 萬 | `_inbox\$today.csv`（主檔，維持原名） |
+| **51489806SCHW** | 現金約 12 萬（當沖帳戶） | `_inbox\${today}_51489806.csv` |
+
+**5.6.1** 讀步驟 5 匯出檔第一行判斷帳戶，依帳戶改名（`$today.csv` 改名之後做）：
+```powershell
+$first = Get-Content "C:\TradeReview\_inbox\$today.csv" -TotalCount 1
+```
+- 含 `58715520SCHW` → 維持 `$today.csv`（主檔）
+- 含 `51489806SCHW` → `Move-Item` 成 `${today}_51489806.csv`
+- 其他帳號 → `Move-Item` 成 `${today}_<帳號數字>.csv`，回報列出（不認得的帳戶不要猜）
+- 記下 `$origAcct`＝這個帳號（步驟 10 前要切回它）。
+
+**5.6.2** 切到另一個帳戶 —— 用**視窗最上方的全平台帳戶下拉**（不是 Account Statement 面板裡那條
+「Statement for account …」，那只是標籤、不是下拉）。實測（2026-12-01，build 1993，1920x1080）：
+下拉在最上方標題列「`Account: <帳號> (Individual)` ⌄」，箭頭約 **(445,12)**。
+⚠️ 開下拉→選項目**必須在同一個 call**（Verified 後不要再 Verify，否則會把已開的下拉關掉）：
+```powershell
+if (Activate-TOSWindowVerified) {
+    Click-At 445 12           # 開帳戶下拉
+    Start-Sleep 1
+    Click-At 345 67           # 清單項（見下）
+    Start-Sleep 8             # 等表格重載
+    [Win32Api]::SetCursorPos(1000, 950) | Out-Null
+}
+```
+下拉清單座標（以當次截圖為準）：`<TOTAL> (ALL ACCOUNTS)`≈(345,42)、`51489806SCHW`≈(345,67)、`58715520SCHW`≈(345,91)。
+- `Capture-Screen` + view：最上方「Account: …」與面板「Statement for account …」帳號都已換才算成功。
+- 日期範圍不動（同一個 days back 設定，涵蓋即可；不夠才照 4.3）。
+- 找不到下拉／選不到 → 最多試 2 次；仍失敗 → log `SECOND_ACCOUNT: FAILED - <原因>`，
+  截圖存 `logs\dbg_acct_switch_$today.png`，主檔流程照常（非致命），回報第一行改 🟡。
+
+**5.6.3** 照 5.1～5.4 再匯出一次。對話框標題必須是 `Account Statement for <另一個帳號> ...`
+（跟 `$origAcct` 一樣 → 取消、不存，視為 5.6.2 失敗）。存檔後照 5.6.1 規則改名
+（這次一定是 `$today.csv` 或 `${today}_51489806.csv` 中還沒有的那個；目標檔已存在 → 不覆蓋，回報）。
+
+**5.6.4** 若當下帳戶的 CSV 有 TRD 列，順手照 9.0b 拍驗證截圖（帳戶切走後就拍不到了）：
+58715520 → `TOS_verify_$today.png`；51489806 → `TOS_verify_${today}_51489806.png`。
+第一個帳戶的截圖要在 5.6.2 切帳戶**之前**拍。
+
+**5.6.5** 切回 `$origAcct`（同 5.6.2 的開下拉→選回，同一個 call → view 確認）。切不回 → 回報 🟡，不要亂點。
+（步驟 10 的切回原頁籤／還原畫面照舊，在這之後。）
+
+---
+
 ## 【步驟 5'】備援路徑：截圖
 
 ⚠️ 只有步驟 5 失敗才走這裡。
@@ -448,6 +499,11 @@ Trade Date / Exec Date / Exec Time / Type / Ref# / Description
 ---
 
 ## 【步驟 6.5】★ 寫入本機 trades_all
+
+> **（2026-12-01 起，兩帳戶）** `_inbox` 可能有兩個檔：`$today.csv`（58715520）與 `${today}_51489806.csv`（51489806）。
+> 步驟 **7、7.5、8、9 對每個存在的檔各做一次**（把 `$csv` 換成該檔）。
+> 步驟 6.5 本機 writer **只對 `$today.csv`（58715520）跑**：`trades_all` 沒有帳戶欄，51489806 的賣單會跟 58715520 的留倉
+> 錯配成平倉（本機帳僅供乾跑，SHUYE07 那邊有專門處理）。`${today}_51489806.csv` 只跑**引擎乾跑**看輸出，**不跑 writer、不寫**。
 
 ```powershell
 $py  = "C:\Users\TS USER\AppData\Local\Programs\Python\Python313\python.exe"
@@ -577,9 +633,11 @@ $env:PYTHONIOENCODING = "utf-8"
 用 Gmail MCP 的 `create_draft` 建草稿，再用 `send_message` 帶 `draftId` 寄出：
 
 - **收件人**：`juliahsu13@gmail.com`
-- **主旨**：`[SPY-DayTrade-Autosend] $today`
+- **主旨**：58715520 檔照舊 `[SPY-DayTrade-Autosend] $today`；
+  51489806 檔用 `[SPY-DayTrade-Autosend] $today 51489806SCHW`（**兩封分開寄**，各自
+  `check_new_trades.py <該檔> --mark` 只標自己那個檔）。
   （步驟 7.5 `$sc=4` 時加 `【CASH BALANCE 不完整】`；`$sc=2` 時加 `【STATEMENT_CHECK 失敗】`）
-- **正文**（嚴格純文字，不要 HTML）
+- **正文**（嚴格純文字，不要 HTML；`Source:` 下加一行 `Account: <CSV 第一行的帳號>`）
 
 **9.0 先產生對帳單文字表**（取代截圖：不附圖片，用純文字對齊表格呈現
 TOS 畫面上的 Cash Balance／Order History／Trade History，人和另一個 Claude 都能直接讀）：
@@ -608,7 +666,8 @@ Date: $today
 Generated: <現在時間 ISO8601，例 2026-08-12T06:05:14+08:00>
 Boss PC: $env:COMPUTERNAME
 Source: <CSV export | screenshot OCR>
-Local write: <OK | BLOCKED: 原因 | FAILED: 原因>
+Account: <CSV 第一行的帳號，例 58715520SCHW 或 51489806SCHW>
+Local write: <OK | BLOCKED: 原因 | FAILED: 原因 | N/A: 51489806 檔不寫本機>
 New trades: N（貼上 check_new_trades.py 列出的新成交，每筆一行）
 
 ===== STATEMENT TABLE START =====
@@ -763,6 +822,8 @@ push 失敗：
 ⚠️ 每一行 log 行尾加 preflight 摘要（步驟 0.5 取得）：
 `preflight pull=<OK|SKIPPED|FAILED> rebase=<OK|STUCK> patches=<none|N 個> perm=<auto|default|unknown|...>`。
 
+⚠️（2026-12-01 起）再加 `accounts=58715520:<OK|FAILED>,51489806:<OK|FAILED>`。任一帳戶沒匯出 → 該行寫 PARTIAL、回報第一行 🟡。
+
 ---
 
 ## 【步驟 12】最終回報
@@ -777,6 +838,7 @@ push 失敗：
 | Date | YYYY-MM-DD |
 | Source | CSV export ／ screenshot OCR |
 | CSV | `C:\TradeReview\_inbox\<date>.csv`（N bytes） |
+| 帳戶 | 58715520 ✓ <bytes>／51489806 ✓ <bytes>（原帳戶 X，已切回）；任一缺 → 🟡 |
 | 驗算 | N TRD rows — all pass within $0.02 (max diff $X) |
 | 完整性檢查 | OK ／ INCOMPLETE（主旨加【CASH BALANCE 不完整】）／ ERROR（主旨加【STATEMENT_CHECK 失敗】） |
 | 本機寫入 | ✓ 已寫入 trades_all ／ — 全部已存在（冪等跳過） ／ ⚠ 被 gate 擋下：<原因>（留倉/平倉 → SHUYE07 自動寫；其他 → SHUYE07 人工） |
@@ -825,6 +887,7 @@ push 失敗：
 - ❌ 不點任何 **Buy / Sell / Place Order** 按鈕
 - ❌ 採集過程不切到 Account Statement 以外的頁面
   （唯一例外：步驟 10 收尾切回使用者原本的頁籤／子頁籤，且只點頁籤本身）
+- ❌ 切帳戶只用最上方的全平台帳戶下拉（步驟 5.6）；不點其他任何帳戶設定、不改帳戶名稱／群組
 - ❌ 不重啟 TOS、不嘗試輸入密碼
 
 ### Gmail
@@ -888,6 +951,7 @@ push 失敗：
 
 | 日期 | 變更 |
 |---|---|
+| 2026-12-01 | **兩帳戶匯出**：TOS 只匯出目前選的帳戶，US 11/30 51489806 當沖（500 股 +167.02）漏抓、12/1 那輪誤報「無新成交」 → 新增步驟 5.6：依 CSV 第一行帳號命名（58715520=`$today.csv`、51489806=`${today}_51489806.csv`）、用最上方全平台帳戶下拉（實測箭頭 (445,12)、清單項 51489806≈(345,67)/58715520≈(345,91)）切另一帳戶再匯出、各帳戶有 TRD 時拍驗證截圖、切回原帳戶；步驟 7～9 每檔各做（51489806 另寄一封，主旨加帳號）；本機 writer 只跑 58715520 檔；禁止事項加「切帳戶只用帳戶下拉」；log／回報加帳戶列 |
 | 2026-10-28 | **已寫入日不再擋 gate**：`--trades-only` 先排除 trades_all 已有的交易日再過 gate（10/28 一輪因 10/22–10/27 留倉/平倉在 7 天範圍內整份擋下）；被擋時留倉/跨日平倉寫「SHUYE07 依範本自動寫入」，不再寫需人工；**「502」全檔正名 SHUYE07**（識別字 `p502` 不變）；畫面還原：原前景＝Claude 時改把前景交給 Z 順序下一個視窗（`boss_screen_state.ps1`） |
 | 2026-10-28 | **每日順跑**：新增步驟 0.5 `boss_preflight.ps1`（開工前 `sync_pull -Owner boss`，SHUYE07 改的程式當天生效；檢查 rebase 卡住、守門排程、待套用 BOSS_PATCH、排程權限模式；只回報不修、不擋採集）；步驟 11 log 行尾加 preflight 摘要；步驟 12 表格加三列＋第一行 🟢／🟡 規則 |
 | 2026-10-27 | **rebase 防卡**：sync_push/sync_pull `pull --rebase` 失敗自動 `rebase --abort`（`_git_helper.ps1` `Invoke-PullRebase`）；9.5 過時的「2026-08-11 起卡 rebase」註記改為新處置；根因＝10/24 commit 混入 sync_state.json，10/27 人工修復（HEAD 710a581） |
