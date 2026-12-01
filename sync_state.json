@@ -1,8 +1,8 @@
 {
   "last_trade_date": "2026-11-25",
-  "status": "ok",
-  "note": "無新成交（11/26 感恩節休市；11/27 對帳單 51489806SCHW 無 TRD）",
-  "updated_utc": "2026-11-27T22:53:41Z",
+  "status": "failed",
+  "note": "Boss 未跑或推送失敗：2026-12-01 06:58 git sync_pull OK（HEAD 19b2e44 無新資料）、_inbox 無 2026-12-01.csv、Gmail 寄件/草稿無 [SPY-DayTrade-Autosend]；美股 11/30 有開盤",
+  "updated_utc": "2026-11-30T22:55:34Z",
   "host": "SHUYE07",
   "latest_in_trades_all": "2026-11-25"
 }
