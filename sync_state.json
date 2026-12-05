@@ -1,8 +1,8 @@
 {
-  "last_trade_date": "2026-12-03",
-  "status": "ok",
-  "note": "",
-  "updated_utc": "2026-12-03T22:55:46Z",
+  "last_trade_date": "2026-12-04",
+  "status": "flagged",
+  "note": "AUTO_FLAGGED 2026-12-04 待修正：51489806 當沖腿與留倉腿交錯（CS 通用區塊）；58715520 無新成交",
+  "updated_utc": "2026-12-04T22:56:30Z",
   "host": "SHUYE07",
-  "latest_in_trades_all": "2026-12-03"
+  "latest_in_trades_all": "2026-12-04"
 }
