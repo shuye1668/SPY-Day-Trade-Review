@@ -1,8 +1,8 @@
 {
   "last_trade_date": "2026-12-04",
-  "status": "ok",
-  "note": "無新成交（58715520、51489806 兩帳戶 12/15 對帳單皆無 TRD）",
-  "updated_utc": "2026-12-15T22:54:16Z",
+  "status": "failed",
+  "note": "Boss 未跑或推送失敗：12/17 06:53–07:01 三次 sync_pull 無新 commit（最新 boss sync 12/16 06:14），_inbox 無 2026-12-17*.csv，Gmail 無 [SPY-DayTrade-Autosend] 新信；12/16(三) 美股有開盤",
+  "updated_utc": "2026-12-16T22:59:55Z",
   "host": "SHUYE07",
   "latest_in_trades_all": "2026-12-04"
 }
