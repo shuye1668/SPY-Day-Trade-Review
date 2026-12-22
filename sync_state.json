@@ -1,8 +1,8 @@
 {
   "last_trade_date": "2026-12-04",
   "status": "failed",
-  "note": "Boss 未匯出：12/19 06:10 Boss FAILED 草稿「TOS window not found」（12/17、12/18 同樣失敗，兩帳戶都沒匯出）；sync_pull 無新 commit（最新 boss sync 12/16 06:14），_inbox 無 2026-12-17/18/19*.csv；美股 12/16～12/18 有開盤，待 Boss 開 TOS 後補跑",
-  "updated_utc": "2026-12-18T22:54:14Z",
+  "note": "Boss 未匯出：TOS 自動更新卡住（12/22 FAILED 草稿）；12/17-12/19 也因 TOS 未開啟失敗；缺美股 12/16-12/19、12/21 對帳單；git 無新資料、Gmail 無寄出信",
+  "updated_utc": "2026-12-21T22:53:58Z",
   "host": "SHUYE07",
   "latest_in_trades_all": "2026-12-04"
 }
