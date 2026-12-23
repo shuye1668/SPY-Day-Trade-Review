@@ -1,8 +1,8 @@
 {
   "last_trade_date": "2026-12-04",
   "status": "failed",
-  "note": "Boss 未匯出：TOS 自動更新卡住（12/22 FAILED 草稿）；12/17-12/19 也因 TOS 未開啟失敗；缺美股 12/16-12/19、12/21 對帳單；git 無新資料、Gmail 無寄出信",
-  "updated_utc": "2026-12-21T22:53:58Z",
+  "note": "Boss 未匯出：12/23 FAILED 草稿（TOS 桌面版未執行，Schwab 端 TOS 登入異常）；12/22 也失敗（卡更新程式）；缺美股 12/16-12/19、12/21、12/22 對帳單；git 無新資料、Gmail 無寄出信",
+  "updated_utc": "2026-12-22T22:53:51Z",
   "host": "SHUYE07",
   "latest_in_trades_all": "2026-12-04"
 }
