@@ -30,7 +30,7 @@ DIVIDENDS_FILE=_os.path.join(ROOT_FOLDER,"dividends.xlsx")
 TICKER="SPY US Equity"
 PORT=5500
 
-import datetime as dt,json,os,glob,warnings,sys,logging,time,math
+import datetime as dt,json,os,glob,warnings,sys,logging,time,math,re
 warnings.filterwarnings("ignore")
 import pandas as pd,numpy as np
 from flask import Flask,jsonify,request
@@ -993,6 +993,124 @@ def day_stats(ds):
     out["ma"]={str(n):round(sum(daily[d]["c"] for d in prior[-n:])/n,2) for n in (20,60,100,200) if len(prior)>=n}
     return out
 
+# ── 未平倉庫存（2026-12-24 使用者要求：下方顯示每一筆未平倉庫存的股數／買進價格／買進日期）──
+# 來源 trades_all 留倉腿（Status 1=未平、2=已平；Type 空白）：買進日 ≤ 檢視日，且仍未平（Status 1）
+# 或平倉日（Pair_Date）晚於檢視日 → 當天收盤時仍在庫存。
+def open_lots(ds):
+    df=load_trades_df()
+    if df is None:return []
+    out=[]
+    for _,r in df.iterrows():
+        st=str(r.get("Status","")).strip()
+        if st not in ("1","2"):continue
+        typ=str(r.get("Type","")).strip()
+        if typ and typ.lower()!="nan":continue          # 平倉腿有 Type「平」
+        d=_norm_date(r.get("Date",""))
+        if not d or d>ds:continue
+        pdv=_norm_date(r.get("Pair_Date",""))
+        if st=="2" and (not pdv or pdv<=ds):continue
+        try:px=float(r.get("Price","")); sh=int(float(r.get("Shares","")))
+        except:continue
+        t=str(r.get("Exec Time(EDT)","")).strip()
+        out.append({"date":d,"time":"" if t.lower()=="nan" else t,"shares":sh,"price":round(px,4),
+                    "side":"空" if str(r.get("Action","")).strip()=="S" else "多"})
+    out.sort(key=lambda x:(x["date"],x["time"]))
+    return out
+
+# ── 對帳單 SPY 持股（2026-12-24 使用者要求：把對帳單上的 SPY 持股也列進未平倉庫存卡）──
+# 來源 _inbox\YYYY-MM-DD.csv／YYYY-MM-DD_51489806.csv 的 Equities（Qty、Trade Price＝券商均價）與
+# Profits and Losses（P/L Open）。每個帳戶取 through 日 ≤ 檢視日的最後一份（＝檢視日收盤後的持股）。
+# 對帳單沒有逐筆買進日，只有總股數與均價。
+_stmt_cache={}
+def _parse_stmt_spy(path):
+    mt=os.path.getmtime(path)
+    c=_stmt_cache.get(path)
+    if c and c[0]==mt:return c[1]
+    res=None
+    try:
+        import csv as _csv
+        with open(path,encoding="utf-8-sig",errors="replace") as f:rows=list(_csv.reader(f))
+        head=",".join(rows[0]) if rows else ""
+        m=re.search(r"Statement for (\S+).*through (\d{1,2})/(\d{1,2})/(\d{2,4})",head)
+        if m:
+            y=int(m.group(4));y=y+2000 if y<100 else y
+            res={"account":m.group(1),"through":f"{y:04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}",
+                 "shares":0,"price":None,"plOpen":None}
+            sec=None
+            num=lambda s:float(s.replace("$","").replace(",","").replace("(","-").replace(")","").replace("+",""))
+            for r in rows:
+                if len(r)==1 or (r and r[0] in ("Equities","Profits and Losses","Account Summary")):
+                    sec=r[0] if r else None;continue
+                if not r or r[0]!="SPY":continue
+                try:
+                    if sec=="Equities":res["shares"]=int(num(r[2]));res["price"]=round(num(r[3]),4)
+                    elif sec=="Profits and Losses":res["plOpen"]=round(num(r[2]),2)
+                except Exception:pass
+    except Exception as e:
+        print(f"[stmt_spy] {path}: {e}")
+    _stmt_cache[path]=(mt,res)
+    return res
+
+def statement_spy(ds):
+    best={}
+    for p in glob.glob(_os.path.join(ROOT_FOLDER,"_inbox","????-??-??*.csv")):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(_51489806)?\.csv",os.path.basename(p)):continue
+        s=_parse_stmt_spy(p)
+        if not s or s["through"]>ds:continue
+        a=s["account"]
+        if a not in best or s["through"]>best[a]["through"]:best[a]=s
+    return [best[a] for a in sorted(best) if best[a]["shares"]]
+
+# ── 當日損益總結行（2026-12-24 使用者要求：對帳單區只顯示當天損益、報酬率）──
+# 格式＝julia_block_spec.py summary_lines（會計帳寫法）：M/D(五) SPY 當沖 N股 損益 ±X.XX  ±X.XX%／平倉／留倉／留倉餘。
+# 從 trades_all 算：買腿無手續費，故買入 notional＝價×股數，與 spec 的 |net| 相同。
+def day_summary(ds):
+    df=load_trades_df()
+    if df is None:return []
+    def g(r,k):
+        v=str(r.get(k,"")).strip();return "" if v.lower()=="nan" else v
+    rows=[r for _,r in df.iterrows() if _norm_date(r.get("Date",""))==ds]
+    if not rows:return []
+    idx={(_norm_date(r.get("Date","")),g(r,"Exec Time(EDT)")):r for _,r in df.iterrows()}
+    def px(r):
+        try:return float(g(r,"Price"))*int(float(g(r,"Shares") or 100))
+        except:return None
+    def pnl(r):
+        try:return float(g(r,"損益(AI辨識)"))
+        except:return None
+    pair=lambda r:idx.get((_norm_date(g(r,"Pair_Date")),g(r,"Pair_Time")))
+    fmt=lambda v:f"{v:+.2f}"
+    wd=lambda d:"一二三四五六日"[dt.date(*(int(x) for x in d.split("-"))).weekday()]
+    md=lambda d:"{1}/{2}".format(*(int(x) for x in d.split("-")))
+    lines=[]
+    ex=[r for r in rows if g(r,"Type") in ("多","空") and pnl(r) is not None]
+    if ex:
+        p=round(sum(pnl(r) for r in ex),2);buy=0.0
+        for r in ex:
+            e=pair(r) if g(r,"Type")=="多" else r
+            buy+=abs(px(e) or 0)
+        lines.append(f"SPY 當沖 {len(ex)*100}股 損益 {fmt(p)}"+(f"  {fmt(p/buy*100)}%" if buy else ""))
+    cl=[r for r in rows if g(r,"Type")=="平" and pnl(r) is not None]
+    if cl:
+        p=round(sum(pnl(r) for r in cl),2);cost=sum(abs(px(pair(r)) or 0) for r in cl if pair(r) is not None)
+        lines.append(f"SPY 平倉 {len(cl)*100}股 損益 {fmt(p)}"+(f"  {fmt(p/cost*100)}%" if cost else ""))
+    hd=[r for r in rows if g(r,"Status") in ("1","2") and not g(r,"Type")
+        and (g(r,"Status")=="1" or _norm_date(g(r,"Pair_Date"))!=ds)]
+    if hd:
+        q=len(hd)*100;c=round(sum(abs(px(r) or 0) for r in hd),2)
+        lines.append(f"SPY 留倉 {q}股 *{f'{c/q:.4f}'.rstrip('0').rstrip('.')}={c:,.2f}")
+    if lines:
+        if not ex and not cl:lines.insert(0,"SPY無當沖")
+        lines[0]=f"{md(ds)}({wd(ds)}) "+lines[0]
+    if cl:
+        kept={}
+        for l in open_lots(ds):
+            if l["date"]<ds and l["side"]=="多":
+                q,c=kept.get(l["date"],(0,0.0));kept[l["date"]]=(q+l["shares"],c+l["shares"]*l["price"])
+        for d in sorted(kept):
+            q,c=kept[d];lines.append(f"{md(d)}({wd(d)}) SPY 留倉餘 {q}股 *{f'{c/q:.4f}'.rstrip('0').rstrip('.')}")
+    return lines
+
 @app.route("/api/version")
 def api_version():
     """Return data-file mtimes so the client can auto-detect edits and reload.
@@ -1069,7 +1187,15 @@ def api_data():
     except Exception as e:
         print(f"[api_data] day_stats error: {e}")
         st=None
-    return jsonify({"date":ds,"candles":c,"trades":t,"notes":notes,"news":news,"noTrades":len(t)==0,"stats":st})
+    try:lots=open_lots(ds)
+    except Exception as e:
+        print(f"[api_data] open_lots error: {e}")
+        lots=[]
+    try:summ=day_summary(ds)
+    except Exception as e:
+        print(f"[api_data] day_summary error: {e}")
+        summ=[]
+    return jsonify({"date":ds,"candles":c,"trades":t,"notes":notes,"news":news,"noTrades":len(t)==0,"stats":st,"openLots":lots,"daySummary":summ})
 
 @app.route("/api/notes",methods=["POST"])
 def api_notes():
@@ -1140,6 +1266,12 @@ canvas{display:block;width:100%;height:100%}
 .sc2 .sx{display:flex;flex-direction:column;justify-content:flex-start;align-items:center;text-align:center;min-width:64px;padding-top:4px}
 .sc2 .sl{color:#8B8F98;font-size:10px;margin-bottom:3px}.sc2 .sv{color:#FFF;font-weight:bold;font-size:15px}
 .sc2 .sv.up{color:#26A69A}.sc2 .sv.dn{color:#FF4444}.sc2 .ss{color:#666;font-size:9.5px;margin-top:2px}
+.lc2{flex:0 0 auto;display:flex;gap:18px;align-items:flex-start;background:#0D0F13;border:1px solid #6A4A1A;border-radius:4px;padding:3px 12px;margin-right:6px;max-height:100%;overflow-y:auto;line-height:1.2}
+.lc2 .lh{color:#FF9800;font-size:11px;font-weight:bold;margin-bottom:1px}
+.lc2 table{border-collapse:collapse;font-size:12px;color:#DDD}.lc2 th{color:#8B8F98;font-size:10px;font-weight:normal;padding:0 6px 1px;text-align:left}
+.lc2 td{padding:0 6px;white-space:nowrap}.lc2 .r{text-align:right}.lc2 .up{color:#26A69A}.lc2 .dn{color:#FF4444}
+.lc2.sm2 .sml{font-size:13px;color:#EEE;white-space:nowrap;line-height:1.45}
+.lc2 tr.tot td{border-top:1px solid #333;color:#FFF;font-weight:bold}
 #nb{position:absolute;background:rgba(26,29,34,0.94);border:1px solid #3A3E48;border-radius:4px;padding:0;font-size:12px;color:#E0E0E0;line-height:1.7;min-width:180px;min-height:50px;cursor:move;z-index:20;white-space:pre-wrap;word-wrap:break-word;overflow:hidden;resize:both}
 #nb .nb-hdr{display:flex;align-items:center;justify-content:space-between;padding:4px 10px 2px;border-bottom:1px solid #2A2E35;cursor:move;user-select:none}
 #nb .nb-hdr span{color:#FF8C00;font-size:10px;font-weight:bold}
@@ -2678,7 +2810,7 @@ async function loadTradingDay(startDate,direction){
     }
     try{
       const res=await fetch(`/api/data?date=${ds}`,{cache:"no-store"});const data=await res.json();
-      dayCache.set(ds,{candles:data.candles||[],trades:data.trades||[],notes:data.notes||"",news:data.news||"",noTrading:!!data.noTrading,stats:data.stats||null});
+      dayCache.set(ds,{candles:data.candles||[],trades:data.trades||[],notes:data.notes||"",news:data.news||"",noTrading:!!data.noTrading,stats:data.stats||null,openLots:data.openLots||[],daySummary:data.daySummary||[]});
       if(data.candles&&data.candles.length)return ds; // found trading day
     }catch(e){dayCache.set(ds,{candles:[],trades:[],notes:"",news:"",noTrading:true});}
   }
@@ -2875,7 +3007,10 @@ function renderCards(){
   const bar=document.getElementById("tb2");bar.innerHTML="";
   const day=dayCache.get(dayList[focusIdx]);
   if(day&&day.stats)bar.appendChild(statsCard(day.stats));
-  if(!day||!day.trades)return;
+  if(day&&day.daySummary&&day.daySummary.length)bar.appendChild(summaryCard(day.daySummary));
+  // 未平倉庫存放最右邊（2026-12-24 使用者要求）：交易卡之後才接
+  const lotsTail=()=>{if(day&&day.openLots&&day.openLots.length)bar.appendChild(lotsCard(day.openLots,day.stats));};
+  if(!day||!day.trades){lotsTail();return;}
   day.trades.forEach((t,i)=>{
     const d=document.createElement("div");d.className="tc2";d.id="tc"+i;
     let rowHTML;
@@ -2893,6 +3028,7 @@ function renderCards(){
     d.addEventListener("mouseleave",()=>{hovHit=null;hlCard(-1);draw();});
     bar.appendChild(d);
   });
+  lotsTail();
 }
 // 當日行情卡（2026-10-20）：收盤價／漲跌／漲跌幅／YTD／距52週高點；漲綠跌紅（與 K 線同色）
 function statsCard(s){
@@ -2908,6 +3044,56 @@ function statsCard(s){
     cell("YTD",s.ytdPct==null?"—":sg(s.ytdPct)+"%",cl(s.ytdPct),s.ytdBase!=null?`年初 ${s.ytdBase.toFixed(2)}`:"")+
     cell("距52週高點",sg(s.fromHighPct)+"%",cl(s.fromHighPct),`${s.high.toFixed(2)} (${s.highDate.slice(2).replace(/-/g,"/")})`);
   d.title=`SPY ${s.date}${s.prevDate?"  前一交易日 "+s.prevDate:""}`;
+  return d;
+}
+// 未平倉庫存卡（2026-12-24）：每一筆未平倉庫存的 買進日期／股數／買進價格，多筆時加合計與均價；有收盤價時附未實現損益
+function lotsCard(lots,s){
+  const d=document.createElement("div");d.className="lc2";
+  d.appendChild(lotsTable(lots,s));
+  return d;
+}
+// 當日損益卡（2026-12-24）：會計帳格式總結行，損益與 % 正綠負紅
+function summaryCard(lines){
+  const d=document.createElement("div");d.className="lc2 sm2";
+  const esc=x=>x.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+  const col=x=>esc(x).replace(/損益 ([+-][\d.,]+)(\s+)([+-][\d.]+%)?/,(m,a,sp,b)=>`損益 <span class="${a[0]==="-"?"dn":"up"}">${a}</span>${b?sp.replace(/ /g,"&nbsp;")+`<span class="${b[0]==="-"?"dn":"up"}">${b}</span>`:""}`);
+  d.innerHTML=`<div><div class="lh">當日損益</div>${lines.map(l=>`<div class="sml">${col(l)}</div>`).join("")}</div>`;
+  return d;
+}
+// 對帳單 SPY 持股（2026-12-24）：每個帳戶一列（券商 Equities 總股數＋均價，無逐筆買進日）；未實現＝檢視日收盤價計
+function stmtTable(stmt,s){
+  const d=document.createElement("div");d.style.cssText="border-left:1px solid #333;padding-left:14px";
+  const f4=v=>v.toFixed(4).replace(/0{1,2}$/,"");
+  const close=s&&s.close!=null?s.close:null;
+  const uc=v=>v==null?"":(v>=0?"up":"dn");
+  const us=v=>v==null?"":(v>=0?"+":"")+v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const md=x=>x.slice(5).replace("-","/");
+  const upl=a=>close==null||a.price==null?null:(close-a.price)*a.shares;
+  const multi=new Set(stmt.map(a=>a.through)).size>1;
+  let rows=stmt.map(a=>{const u=upl(a);return `<tr><td>${a.account.replace(/SCHW$/,"")}</td><td class="r">${a.shares.toLocaleString()}股</td><td class="r">${a.price==null?"—":f4(a.price)}</td><td class="r ${uc(u)}">${us(u)}</td>${multi?`<td class="r">${md(a.through)}</td>`:""}</tr>`;}).join("");
+  if(stmt.length>1){
+    const sh=stmt.reduce((x,a)=>x+a.shares,0),cost=stmt.reduce((x,a)=>x+a.shares*(a.price||0),0),u=stmt.reduce((x,a)=>x+(upl(a)||0),0);
+    rows+=`<tr class="tot"><td>合計</td><td class="r">${sh.toLocaleString()}股</td><td class="r">${f4(cost/sh)}</td><td class="r ${close==null?"":uc(u)}">${close==null?"":us(u)}</td>${multi?"<td></td>":""}</tr>`;
+  }
+  d.innerHTML=`<div class="lh">對帳單 SPY 持股${multi?"":"（截至 "+md(stmt[0].through)+"）"}</div><table><tr><th>帳戶</th><th class="r">股數</th><th class="r">均價</th><th class="r">未實現${close!=null?"(收 "+close.toFixed(2)+")":""}</th>${multi?`<th class="r">截至</th>`:""}</tr>${rows}</table>`;
+  d.title="券商對帳單 Equities 區（總股數與均價，無逐筆買進日期）";
+  return d;
+}
+function lotsTable(lots,s){
+  const d=document.createElement("div");
+  const f4=v=>v.toFixed(4).replace(/0{1,2}$/,"");
+  const md=x=>x.slice(2).replace(/-/g,"/");
+  const close=s&&s.close!=null?s.close:null;
+  const upl=l=>close==null?null:(l.side==="空"?-1:1)*(close-l.price)*l.shares;
+  const uc=v=>v==null?"":(v>=0?"up":"dn");
+  const us=v=>v==null?"":(v>=0?"+":"")+v.toFixed(2);
+  let rows=lots.map(l=>{const u=upl(l);return `<tr><td>${md(l.date)}${l.time?" "+l.time.slice(0,5):""}</td><td>${l.side}</td><td class="r">${l.shares}股</td><td class="r">${f4(l.price)}</td><td class="r ${uc(u)}">${us(u)}</td></tr>`;}).join("");
+  if(lots.length>1){
+    const sh=lots.reduce((a,l)=>a+l.shares,0),cost=lots.reduce((a,l)=>a+l.shares*l.price,0);
+    const u=lots.reduce((a,l)=>a+(upl(l)||0),0);
+    rows+=`<tr class="tot"><td>合計 ${lots.length} 筆</td><td></td><td class="r">${sh}股</td><td class="r">${f4(cost/sh)}</td><td class="r ${close==null?"":uc(u)}">${close==null?"":us(u)}</td></tr>`;
+  }
+  d.innerHTML=`<div class="lh">未平倉庫存（當沖帳留倉）</div><table><tr><th>買進日期</th><th></th><th class="r">股數</th><th class="r">買進價格</th><th class="r">未實現${close!=null?"(收 "+close.toFixed(2)+")":""}</th></tr>${rows}</table>`;
   return d;
 }
 function hlCard(idx){document.querySelectorAll(".tc2").forEach((c,i)=>{c.classList.toggle("hi",i===idx);
@@ -3069,7 +3255,7 @@ async function isFirstTradingDayOfWeek(ds){
     if(isoWeek(prev)!==wk||new Date(prev+"T12:00:00").getFullYear()!==yr)break;
     if(!dayCache.has(prev)){
       try{const res=await fetch(`/api/data?date=${prev}`);const data=await res.json();
-        dayCache.set(prev,{candles:data.candles||[],trades:data.trades||[],notes:data.notes||"",news:data.news||"",noTrading:!!data.noTrading,stats:data.stats||null});
+        dayCache.set(prev,{candles:data.candles||[],trades:data.trades||[],notes:data.notes||"",news:data.news||"",noTrading:!!data.noTrading,stats:data.stats||null,openLots:data.openLots||[],daySummary:data.daySummary||[]});
       }catch(e){dayCache.set(prev,{candles:[],trades:[],notes:"",news:"",noTrading:true});}
     }
     const d=dayCache.get(prev);
@@ -3391,7 +3577,7 @@ document.getElementById("be").addEventListener("click",exportPNG);
 async function loadDay(ds){
   if(dayCache.has(ds))return;
   const res=await fetch(`/api/data?date=${ds}`,{cache:"no-store"});const data=await res.json();
-  dayCache.set(ds,{candles:data.candles||[],trades:data.trades||[],notes:data.notes||"",news:data.news||"",noTrading:!!data.noTrading,stats:data.stats||null});
+  dayCache.set(ds,{candles:data.candles||[],trades:data.trades||[],notes:data.notes||"",news:data.news||"",noTrading:!!data.noTrading,stats:data.stats||null,openLots:data.openLots||[],daySummary:data.daySummary||[]});
 }
 
 // Fit view: focus day fills ~95% of chart width with ~10 bars buffer each side
@@ -3532,7 +3718,7 @@ async function refreshData(){
   for(const ds of dates){
     try{
       const res=await fetch(`/api/data?date=${ds}`,{cache:"no-store"});const d=await res.json();
-      fresh.set(ds,{candles:d.candles||[],trades:d.trades||[],notes:d.notes||"",news:d.news||"",noTrading:!!d.noTrading,stats:d.stats||null});
+      fresh.set(ds,{candles:d.candles||[],trades:d.trades||[],notes:d.notes||"",news:d.news||"",noTrading:!!d.noTrading,stats:d.stats||null,openLots:d.openLots||[],daySummary:d.daySummary||[]});
     }catch(e){const old=dayCache.get(ds);if(old)fresh.set(ds,old);}
   }
   dayCache.clear();                       // drop stale off-screen days too
