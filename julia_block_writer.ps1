@@ -177,15 +177,15 @@ try {
         $daySum = $cur
         for ($k = 0; $k -lt 4; $k++) { & $copyFmt ($tpl.sum + $k) ($cur + $k) }
         $ws.Cells($cur, 25).NumberFormat = $ws.Cells($cur + 1, 25).NumberFormat   # 買列也用千分位（2026.10.19 使用者範本）
-        if (Contig $dayRows) {
-            $a = $dayRows[0]; $b = $dayRows[-1]
-            $buyF = "=SUMIF(W${a}:W${b},`"<0`")"; $sellF = "=SUMIF(W${a}:W${b},`">0`")"; $cntF = "=`"SPY `" & COUNT(Y${a}:Y${b}) * 100 & `"股`""
-        } else {
-            $neg = @(); $pos = @()
-            for ($i = 0; $i -lt $legs.Count; $i++) { if ($legs[$i].kind -eq 'day') { if ([double]$legs[$i].net -lt 0) { $neg += "W$($rows[$i])" } else { $pos += "W$($rows[$i])" } } }
-            $buyF = '=SUM(' + ($neg -join ',') + ')'; $sellF = '=SUM(' + ($pos -join ',') + ')'
-            $cntF = "=`"SPY `" & COUNT(" + (($dayRows | ForEach-Object { "Y$_" }) -join ',') + ") * 100 & `"股`""
+        # 連續當沖段（2026-12-28 使用者「Match CS style」）：當沖腿與留倉/平倉腿交錯時，SUMIF／COUNT 依段拆開，
+        # 跳過中間的留倉/平倉腿（與 CS 2924-2925 同寫法）。COUNT 也要拆：Julia 的平倉腿 Y 有值。全連續＝單段，與舊公式相同。
+        $runs = @()
+        foreach ($dr in $dayRows) {
+            if ($runs.Count -and $dr -eq $runs[-1][1] + 1) { $runs[-1][1] = $dr } else { $runs += , @($dr, $dr) }
         }
+        $buyF = '=' + (($runs | ForEach-Object { "SUMIF(W$($_[0]):W$($_[1]),`"<0`")" }) -join '+')
+        $sellF = '=' + (($runs | ForEach-Object { "SUMIF(W$($_[0]):W$($_[1]),`">0`")" }) -join '+')
+        $cntF = "=`"SPY `" & COUNT(" + (($runs | ForEach-Object { "Y$($_[0]):Y$($_[1])" }) -join ',') + ") * 100 & `"股`""
         $ws.Cells($cur, 23).NumberFormat = '@'; $ws.Cells($cur, 23).Value2 = "$($spec.dot)當沖"; $ws.Cells($cur, 24).Value2 = '買'; $ws.Cells($cur, 25).Formula = $buyF
         $ws.Cells($cur + 1, 23).Formula = $cntF; $ws.Cells($cur + 1, 24).Value2 = '賣'; $ws.Cells($cur + 1, 25).Formula = $sellF
         $ws.Cells($cur + 2, 24).Value2 = '當日損益'; $ws.Cells($cur + 2, 25).Formula = "=+Y$cur+Y$($cur + 1)"

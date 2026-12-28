@@ -12,7 +12,7 @@ spy_daytrade_writer.py — spy_daytrade_engine.py 的 --commit 寫入層（2026-
     平掉的寫成「已平倉 N股」段，續抱的留在檔尾「累積留倉」段；同日平倉＋新留倉也走這條，
     新留倉接在續抱舊留倉後面）。
     數字全取自引擎；範本沒涵蓋的版面（
-    留倉區塊含配息列、當沖腿與留倉腿交錯）→ 一律不寫、回報人工。
+    留倉區塊含配息列）→ 一律不寫、回報人工。（當沖腿與留倉腿交錯 2026-12-28 起支援：當沖彙總 SUMIF 拆段。）
 其餘特例（非100股/BALANCE 對不上/非交易現金/offset 不確定/Cash Balance 不完整）→
 由引擎的 needs_review/FLAG 或 statement_check 攔下，writer 直接 abort，
 不寫入、回報需人工確認。這對齊 §0：絕不為跑完流程而靜默寫猜值。
@@ -456,9 +456,8 @@ def plan_special(ws, session):
     kinds = [leg_kind(t) for t in legs]
     holds = [t for t, k in zip(legs, kinds) if k == "hold"]
     closes = [t for t, k in zip(legs, kinds) if k == "close"]
-    day_idx = [i for i, k in enumerate(kinds) if k == "day"]
-    if day_idx and day_idx != list(range(day_idx[0], day_idx[-1] + 1)):
-        raise Blocked("當沖腿與留倉/平倉腿交錯（當沖彙總 SUMIF 無法只含當沖腿）——無核定範本")
+    # 當沖腿與留倉/平倉腿交錯：2026-12-28 起允許（使用者指示修 12/04）——當沖彙總 SUMIF 依連續當沖段拆開相加，
+    # 跳過中間的留倉/平倉腿（見 write_special_block）。
     carry_out = getattr(session, "carry_out", None)
     if carry_out is None:
         raise Blocked("缺引擎收盤留倉結果（carry_out）")
@@ -578,12 +577,21 @@ def write_special_block(ws, session, header_B, plan):
     day_rows = [row_of[id(t)] for t in legs if leg_kind(t) == "day"]
     if day_rows:
         a0, a1 = day_rows[0], day_rows[-1]
+        # 連續當沖段（2026-12-28：當沖腿與留倉/平倉腿交錯時拆段，例 12/04 CS 2924-2925）
+        runs = []
+        for r in day_rows:
+            if runs and r == runs[-1][1] + 1:
+                runs[-1][1] = r
+            else:
+                runs.append([r, r])
+        sumif = lambda op: "=" + "+".join(f'SUMIF(A{x}:A{y},"{op}0")' for x, y in runs)
         buy = chk + 2
-        ws.cell(buy, 1, f"{dot}當沖"); ws.cell(buy, 2, "買"); ws.cell(buy, 3, f'=SUMIF(A{a0}:A{a1},"<0")')
+        ws.cell(buy, 1, f"{dot}當沖"); ws.cell(buy, 2, "買"); ws.cell(buy, 3, sumif("<"))
         ws.cell(buy, 3).number_format = FMT_NUM
         sell = buy + 1
+        # COUNT(C) 可涵蓋整段：留倉/平倉腿 C 欄空白
         ws.cell(sell, 1, f'="SPY " & COUNT(C{a0}:C{a1}) * 100 & "股"'); ws.cell(sell, 2, "賣")
-        ws.cell(sell, 3, f'=SUMIF(A{a0}:A{a1},">0")'); ws.cell(sell, 3).number_format = FMT_NUM
+        ws.cell(sell, 3, sumif(">")); ws.cell(sell, 3).number_format = FMT_NUM
         pnl = sell + 1
         ws.cell(pnl, 2, "當日損益"); ws.cell(pnl, 3, f"=+C{buy}+C{sell}"); ws.cell(pnl, 3).number_format = FMT_NUM
         pct = pnl + 1
