@@ -1,8 +1,8 @@
 {
   "last_trade_date": "2026-12-04",
   "status": "failed",
-  "note": "2026-12-29 Boss TOS 更新程序卡住（Proxy/連線），未匯出 US 12/28 對帳單；git 無新資料、Gmail 僅 FAILED 草稿；Boss 下次成功跑會回補",
-  "updated_utc": "2026-12-28T22:55:11Z",
+  "note": "2026-12-30 Boss TOS 卡在更新程序（連續第 2 天），未匯出 US 12/28、12/29 對帳單（兩帳戶）；git 無新資料（HEAD 31f70ff）、Gmail 僅 FAILED 草稿；Boss 下次成功跑會回補",
+  "updated_utc": "2026-12-29T22:53:58Z",
   "host": "SHUYE07",
   "latest_in_trades_all": "2026-12-04"
 }
