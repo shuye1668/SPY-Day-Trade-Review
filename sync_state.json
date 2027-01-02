@@ -1,8 +1,8 @@
 {
   "last_trade_date": "2026-12-04",
-  "status": "failed",
-  "note": "2027-01-01 Boss 未跑或推送失敗：git HEAD 仍為 12/31 10:00（最後 boss sync 12/31 06:13），_inbox 無 2027-01-01.csv／_51489806.csv，Gmail 無寄出信（僅 12/30 舊草稿）；美股 12/31 有開盤",
-  "updated_utc": "2026-12-31T22:54:15Z",
+  "status": "ok",
+  "note": "休市（2027-01-01 元旦）",
+  "updated_utc": "2027-01-01T22:54:15Z",
   "host": "SHUYE07",
   "latest_in_trades_all": "2026-12-04"
 }
